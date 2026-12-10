@@ -170,6 +170,7 @@ for ($i = 1; $i -le $Cycles; $i++) {
         '--cycle', $i, '--flags', $flags)
     if ($i -eq 1) { $probeArgs += '--control' }
     if ($Case -eq 'secure' -and $i -eq 1) { $probeArgs += '--secure' }
+    if ($i -eq $Cycles) { $probeArgs += @('--soak', 60) }
     $probe = Start-Process python -ArgumentList $probeArgs -NoNewWindow -PassThru `
         -RedirectStandardOutput "$work\probe-$i.out" -RedirectStandardError "$work\probe-$i.err"
     $deadline = (Get-Date).AddSeconds(150)
@@ -261,6 +262,12 @@ for ($i = 1; $i -le $Cycles; $i++) {
     Expect ([bool]$r.f8_via_helper) "cycle $i F8 reached the elevated marker through the helper"
     Expect ($r.frames_8s_after_running -gt 0) "cycle $i video frames after portable service started ($($r.frames_8s_after_running) in 8 s)"
     Expect ($null -eq $r.error) "cycle $i probe finished without error ($($r.error))"
+    if ($i -eq $Cycles) {
+        $b = @($r.soak_frames_per_10s)
+        Write-Output "soak: frames per 10 s = $($b -join ',')"
+        Expect ($b.Count -ge 6 -and -not ($b | Where-Object { $_ -le 0 })) 'video kept flowing in every 10 s window of a 60 s soak'
+        Expect ([bool]$r.portable_still_running -and [bool]$r.f8_after_soak) 'portable service and helper input still work after the soak'
+    }
     if ($Case -eq 'secure' -and $i -eq 1) {
         Write-Output "secure: frames during prompt=$($r.frames_during_consent) after=$($r.frames_after_consent)"
         Expect ([bool]$r.f8_after_consent) 'F8 still reaches the marker after the secure desktop closed'
@@ -298,7 +305,7 @@ $roots = @("$home_\AppData\Roaming\RustDesk\log", 'C:\Users\e2ebob\AppData\Roami
     'C:\Windows\System32\config\systemprofile\AppData\Roaming\RustDesk\log',
     'C:\Windows\SysWOW64\config\systemprofile\AppData\Roaming\RustDesk\log')
 $files = foreach ($r in $roots) { if (Test-Path -LiteralPath $r) { Get-ChildItem -LiteralPath $r -Recurse -File -Force } }
-$pattern = 'portable|shared memory|shmem|mapping|capturer|panicked|ERROR'
+$pattern = 'portable|shared memory|shmem|mapping|capturer|panicked|switch desktop'
 foreach ($f in $files) {
     Write-Output "---- $($f.FullName)"
     Get-Content $f.FullName | Select-String -Pattern $pattern | Select-Object -First 80 | ForEach-Object { $_.Line }

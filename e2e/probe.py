@@ -38,6 +38,7 @@ class Conn:
         self.frames = 0
         self.portable = None
         self.closed = None
+        self.closing = False
 
     def _need(self, n, deadline):
         while len(self.buf) < n:
@@ -87,6 +88,10 @@ class Conn:
                 self.recv(min(0.5, max(0.05, deadline - time.time())))
             except TimeoutError:
                 pass
+            except EOFError:
+                if self.closing:
+                    return bool(until and until())
+                raise
         return bool(until and until())
 
 
@@ -106,6 +111,7 @@ def main():
     ap.add_argument("--flags", required=True)
     ap.add_argument("--secure", action="store_true")
     ap.add_argument("--control", action="store_true", help="press F8 before elevation as a UIPI control")
+    ap.add_argument("--soak", type=int, default=0, help="seconds of continuous streaming before closing")
     args = ap.parse_args()
     flag = lambda name: os.path.join(args.flags, f"{name}-{args.cycle}")
     has = lambda name: os.path.exists(flag(name))
@@ -202,6 +208,19 @@ def main():
             conn.pump(6)
             out["frames_after_consent"] = conn.frames - f0
 
+        if args.soak:
+            buckets = []
+            for _ in range(max(1, args.soak // 10)):
+                f0 = conn.frames
+                conn.pump(10)
+                buckets.append(conn.frames - f0)
+            out["soak_frames_per_10s"] = buckets
+            out["portable_still_running"] = conn.portable is True
+            before = marker_count(marker)
+            press_f8()
+            out["f8_after_soak"] = conn.pump(15, lambda: marker_count(marker) > before)
+
+        conn.closing = True
         conn.send(pb.Message(misc=pb.Misc(close_reason="e2e cycle done")))
         conn.pump(2)
     except Exception as e:  # report, do not hide
